@@ -37,6 +37,14 @@ import { computeLoadContext, illnessSignalDays, shiftDate } from "../src/lib/loa
 import type { DailyLoadPoint } from "../src/lib/training-status";
 import type { LoadContext } from "../src/lib/load-context";
 import { deriveDailyContext } from "../src/lib/daily-context";
+import {
+  collectExerciseRows,
+  formatXunjiDate,
+  inferMuscleGroup,
+  parseTrainsResponse,
+  selectDatesToFetch,
+  type RawTrain,
+} from "../src/lib/xunji";
 
 function sleepRow(
   date: string,
@@ -1097,5 +1105,120 @@ describe("EWMA 种子不敏感 + 截至昨天口径", () => {
     const late = deriveDailyContext({ ...e2eInputs(), firstTrainingDate: "2026-09-15" });
     assert.equal(late.trainingStatus.acwr.value, null);
     assert.match(late.trainingStatus.acwr.note ?? "", /累计中/);
+  });
+});
+
+describe("训记同步解析与重拉窗口", () => {
+  test("过滤 done=false 预设模板组，全未完成时返回空数组", () => {
+    const partialTrain: RawTrain = {
+      localid: 1,
+      title: "推",
+      movements: [
+        {
+          name: "杠铃卧推",
+          sets: [
+            { done: true, weight: "60", unit: "kg", reps: "6", rpe: "7" },
+            { done: false, weight: "60", unit: "kg", reps: "6", rpe: "" },
+          ],
+        },
+        {
+          name: "上斜哑铃卧推",
+          sets: [{ done: false, weight: "22.5", unit: "kg", reps: "8", rpe: "0" }],
+        },
+      ],
+    };
+    const rows = collectExerciseRows(partialTrain);
+    assert.equal(rows.length, 1);
+    assert.deepEqual(rows[0], {
+      exercise_name: "杠铃卧推",
+      muscle_group: "胸",
+      reps: 6,
+      weight: 60,
+      rpe: 7,
+    });
+
+    const allTemplateTrain: RawTrain = {
+      localid: 2,
+      movements: [{ name: "卧推", sets: [{ done: false, weight: "60", reps: "8" }] }],
+    };
+    assert.equal(collectExerciseRows(allTemplateTrain).length, 0);
+  });
+
+  test("超级组 items 与递减组 dropSets 展开并过滤未完成组", () => {
+    const train: RawTrain = {
+      localid: 3,
+      movements: [
+        {
+          name: "Y字绳索侧平举",
+          sets: [
+            {
+              done: true,
+              weight: "9",
+              unit: "kg",
+              reps: "12",
+              setType: "递",
+              dropSets: [
+                { weight: "4.5", unit: "kg", reps: "10" },
+                { done: false, weight: "2.5", unit: "kg", reps: "10" },
+              ],
+            },
+          ],
+        },
+        {
+          name: "超级组",
+          sets: [
+            {
+              done: true,
+              items: [
+                { name: "哑铃弯举", set: { done: true, weight: "10", unit: "kg", reps: "12" } },
+                { name: "绳索下压", set: { done: false, weight: "20", unit: "kg", reps: "12" } },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const rows = collectExerciseRows(train);
+    assert.equal(rows.length, 3);
+    assert.equal(rows[0].weight, 9);
+    assert.equal(rows[1].weight, 4.5);
+    assert.equal(rows[1].reps, 10);
+    assert.equal(rows[2].exercise_name, "哑铃弯举");
+  });
+
+  test("lb 单位换算为 kg（保留 1 位小数）", () => {
+    const rows = collectExerciseRows({
+      localid: 4,
+      movements: [{ name: "器械划船", sets: [{ done: true, weight: "100", unit: "lbs", reps: "10" }] }],
+    });
+    assert.equal(rows[0].weight, 45.4);
+  });
+
+  test("优先使用 movement.type 推断肌群，缺失时兼容髋部关键词", () => {
+    assert.equal(inferMuscleGroup("未知器械", "臀部"), "腿");
+    assert.equal(inferMuscleGroup("悬挂抬腿", "腹部"), "核心");
+    assert.equal(inferMuscleGroup("坐姿髋内收"), "腿");
+  });
+
+  test("parseTrainsResponse 遇缺失 res.trains 的响应直接抛错而非返回空数组", () => {
+    assert.throws(() => parseTrainsResponse(JSON.stringify({ code: 429, msg: "rate limit" })), /缺少 res\.trains/);
+    assert.throws(() => parseTrainsResponse("not json"), /非法 JSON/);
+    assert.equal(parseTrainsResponse(JSON.stringify({ res: { trains: [] } })).length, 0);
+  });
+
+  test("formatXunjiDate 按 Asia/Shanghai 格式化，selectDatesToFetch 始终重拉今天和昨天", () => {
+    // UTC 2026-12-08T17:00:00Z = 北京时间 2026-12-09 01:00:00
+    const now = new Date("2026-12-08T17:00:00Z");
+    assert.equal(formatXunjiDate(now, "Asia/Shanghai"), "2026-12-09");
+    const picked = selectDatesToFetch({
+      days: 5,
+      force: false,
+      fetched: new Set(["2026-12-05", "2026-12-06", "2026-12-07", "2026-12-08", "2026-12-09"]),
+      emptyDays: new Set(["2026-12-06"]),
+      now,
+      timeZone: "Asia/Shanghai",
+    });
+    // 12-05(已非空)与 12-07(已非空)跳过；12-06(空)、12-08(昨天)、12-09(今天)必拉
+    assert.deepEqual(picked, ["2026-12-06", "2026-12-08", "2026-12-09"]);
   });
 });

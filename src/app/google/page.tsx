@@ -152,10 +152,13 @@ export default function GoogleSyncPage() {
     try {
       const res = await fetch(`/api/xunji/sync${force ? "?force=1&days=31" : ""}`, { method: "POST" });
       const body = await res.json();
+      const summary = `新增 ${body.created} 条、更新 ${body.updated} 条${body.deleted ? `、清理 ${body.deleted} 条` : ""}${body.skippedHealthMirrors ? `、跳过健康回灌 ${body.skippedHealthMirrors} 条` : ""}`;
       if (!res.ok) {
         setBanner({ kind: "err", text: `训记同步失败：${(body.errors as string[] | undefined)?.join("；") ?? res.status}` });
+      } else if (body.status === "partial") {
+        setBanner({ kind: "err", text: `训记部分成功（${summary}）：${(body.errors as string[] | undefined)?.join("；") ?? ""}` });
       } else {
-        setBanner({ kind: "ok", text: `训记同步完成：新增 ${body.created} 条、更新 ${body.updated} 条${body.skippedHealthMirrors ? `、跳过健康回灌 ${body.skippedHealthMirrors} 条` : ""}` });
+        setBanner({ kind: "ok", text: `训记同步完成：${summary}` });
       }
     } catch (err) {
       setBanner({ kind: "err", text: `训记同步请求失败：${err instanceof Error ? err.message : String(err)}` });

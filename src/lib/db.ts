@@ -1738,6 +1738,20 @@ export function upsertXunjiTraining(
   return tx();
 }
 
+// 按日对账清理训记镜像：删除该日内已不在远端有效集合中的 xunji 记录（含 external_id IS NULL），绝不碰手动记录。
+export function pruneXunjiTrainingsForDate(date: string, keepExternalIds: string[]): number {
+  const db = getDb();
+  if (keepExternalIds.length === 0) {
+    return db.prepare("DELETE FROM training_log WHERE source = 'xunji' AND date = ?").run(date).changes;
+  }
+  const placeholders = keepExternalIds.map(() => "?").join(",");
+  return db
+    .prepare(
+      `DELETE FROM training_log WHERE source = 'xunji' AND date = ? AND (external_id IS NULL OR external_id NOT IN (${placeholders}))`
+    )
+    .run(date, ...keepExternalIds).changes;
+}
+
 export function markDatestrFetched(datestr: string, trainsFound: number) {
   const db = getDb();
   db.prepare(`
