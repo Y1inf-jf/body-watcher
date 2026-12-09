@@ -71,6 +71,8 @@ export interface DailyContext {
 
 // 回归期要看"中断前 28 天 + 中断 + 回归 21 天",训练与会话多取到 63 天。
 const LOAD_HISTORY_DAYS = 63;
+// 长期基线防漂移需要至少 90-120 天的历史对照。
+const LONG_TERM_DAYS = 120;
 
 export interface DailyInputs {
   today: string;
@@ -84,6 +86,8 @@ export interface DailyInputs {
   firstTrainingDate?: string | null;
   /** 心率负荷用的长窗口设备行(升序);缺省用 googleRows */
   hrRows?: GoogleMetricRow[];
+  /** 长期基线防漂移用的长窗口设备行(升序,默认回退 hrRows) */
+  longTermRows?: GoogleMetricRow[];
   /** 训记未填 RPE 时的个人默认强度 */
   defaultRpe?: number | null;
 }
@@ -93,9 +97,10 @@ export function deriveDailyContext(inp: DailyInputs): DailyContext {
   const hr = inp.hr ?? "none";
   const merged = mergeManualHealth(inp.googleRows, inp.healthMetrics);
   const recoveryFeatures = computeRecoveryFeatures(merged, { sleepTargets: inp.sleepTargets });
+  const ltSrc = inp.longTermRows ?? inp.hrRows;
   const longTerm =
-    inp.hrRows && inp.hrRows.length >= 45
-      ? computeLongTermTrends(inp.hrRows, inp.today)
+    ltSrc && ltSrc.length >= 45
+      ? computeLongTermTrends(ltSrc, inp.today)
       : undefined;
   if (longTerm) recoveryFeatures.longTerm = longTerm;
   const recoveryScore = computeRecoveryScore(recoveryFeatures);
@@ -167,12 +172,14 @@ export function loadDailyContext(
   const days = opts.days ?? 35;
   const today = localToday();
   const loadDays = Math.max(days, LOAD_SERIES_DAYS, LOAD_HISTORY_DAYS);
-  const longRows = queryGoogleDailyMetricsRange(Math.max(days, LOAD_SERIES_DAYS)) as GoogleMetricRow[];
+  const allLongRows = queryGoogleDailyMetricsRange(Math.max(days, LOAD_SERIES_DAYS, LONG_TERM_DAYS)) as GoogleMetricRow[];
   const from = shiftDate(today, -days); // 与 SQL date('now','-N days') 同口径;趋势图/恢复分仍只看 days 天
+  const hrFrom = shiftDate(today, -LOAD_SERIES_DAYS);
   return deriveDailyContext({
     today,
-    googleRows: longRows.filter((r) => r.date >= from),
-    hrRows: longRows,
+    googleRows: allLongRows.filter((r) => r.date >= from),
+    hrRows: allLongRows.filter((r) => r.date >= hrFrom),
+    longTermRows: allLongRows,
     healthMetrics: queryHealthMetrics(30) as Record<string, unknown>[],
     logs: queryTrainingHistoryDetailed(loadDays) as TrainingLogRow[],
     sessions: queryExerciseSessions(loadDays),

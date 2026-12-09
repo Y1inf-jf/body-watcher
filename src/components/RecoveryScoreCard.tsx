@@ -119,7 +119,7 @@ export default function RecoveryScoreCard({
               ? `${restingHr.deviationBpm > 0 ? "+" : ""}${restingHr.deviationBpm} bpm · 基线 ${restingHr.baselineMean ?? "—"}${
                   features.longTerm?.rhr.best30dMean != null &&
                   features.longTerm.rhr.vsBestBpm != null &&
-                  features.longTerm.rhr.vsBestBpm >= 2
+                  features.longTerm.rhr.vsBestBpm >= 1.5
                     ? ` · 90天最佳 ${features.longTerm.rhr.best30dMean}`
                     : ""
                 }`

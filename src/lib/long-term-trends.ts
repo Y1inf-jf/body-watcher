@@ -90,7 +90,7 @@ export function computeLongTermTrends(
     if (best30dRhr !== null && recent30dRhr !== null) {
       driftBpm = round1(recent30dRhr - best30dRhr);
       vsBestBpm = round1(latestRhr - best30dRhr);
-      rhrDrifting = driftBpm !== null && vsBestBpm !== null && driftBpm >= 2.5 && vsBestBpm >= 2.0;
+      rhrDrifting = driftBpm !== null && vsBestBpm !== null && driftBpm >= 2.5 && vsBestBpm >= 1.5;
     }
   }
 
