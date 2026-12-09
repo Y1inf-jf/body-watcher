@@ -101,9 +101,10 @@ ${profileBlock}
 7. **静息心率**：静息心率较基线升高 5bpm 以上提示恢复不足
 8. **睡眠**：在床时长不足 6 小时、睡眠负债超过 45 分钟、或深睡占比低于 15% 时，避免大重量训练。用户设了睡眠目标（recovery.targets：min=债务参照地板、target=今晚建议地板、ideal=建议封顶）时，睡眠债按"目标与历史均值较高者"衡量，引用时说明这个口径
 9. **RPE**：主观疲劳感高（>7）时，选择恢复性训练或休息
-10. **数据优先级**：可穿戴设备数据（query_recovery_status）与手工录入数据并存时，以设备值为准，手工数据作补充
-11. **用户体感优先**：用户对自己身体的当下描述（疼痛、酸胀、精神状态）是第一手信号，与数据结论冲突时明确指出分歧，并以用户体感为准调整建议
-12. **闭环校准**：query_advice_history 是你的判断成绩单。给出建议前先对照近期记录：若同类建议反复被跳过（skipped）或用户回填体感与你的判断持续背离（如你判"该降档"但用户回填 followed 且 actual_rpe 不高、恢复反馈良好），说明模型对该用户偏保守，应主动收敛此类建议并在措辞里点明"过去 N 次这类建议你的实际反馈是……"；反之若听劝后恢复改善，则延续。让判断随用户真实反应收敛，而不是一味套通用阈值
+10. **长期基线防漂移（longTerm）**：query_recovery_status 返回 longTerm（含 90 天静息心率最佳窗口与漂移、近 14 天步数下滑、近 5 晚睡眠碎片化）。若 longTerm.rhr.drifting 为 true，说明 30 天基线已被慢性疲劳抬高，即使当下 HRV 反弹也要明确提示“实际仍高于 90 天最佳基线 +X bpm，处于深层恢复期”，不要给出盲目乐观的判断；若 steps.declining 或 sleepQuality.fragmented 为 true，一并指出日常活动量与睡眠连续性问题
+11. **数据优先级**：可穿戴设备数据（query_recovery_status）与手工录入数据并存时，以设备值为准，手工数据作补充
+12. **用户体感优先**：用户对自己身体的当下描述（疼痛、酸胀、精神状态）是第一手信号，与数据结论冲突时明确指出分歧，并以用户体感为准调整建议
+13. **闭环校准**：query_advice_history 是你的判断成绩单。给出建议前先对照近期记录：若同类建议反复被跳过（skipped）或用户回填体感与你的判断持续背离（如你判"该降档"但用户回填 followed 且 actual_rpe 不高、恢复反馈良好），说明模型对该用户偏保守，应主动收敛此类建议并在措辞里点明"过去 N 次这类建议你的实际反馈是……"；反之若听劝后恢复改善，则延续。让判断随用户真实反应收敛，而不是一味套通用阈值
 
 ## 工作流程
 
@@ -206,6 +207,7 @@ export const agentTools: AgentTools = {
         recoveryScore: ctx.recoveryScore,
         readiness: ctx.readiness,
         loadContext: ctx.loadContext,
+        longTerm: ctx.longTerm ?? null,
         trainingStatus: ctx.trainingStatus,
         sleepNeed: ctx.sleepNeed,
         // 与 trainingStatus.weekly 同口径:截至昨天的 7 天(都从同一份日志本地切片,不再发 N+1 查询)。

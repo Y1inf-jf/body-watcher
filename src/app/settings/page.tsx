@@ -772,9 +772,32 @@ export default function SettingsPage() {
           {/* 最后一节加最小高度,滚到底时仍能触发高亮 */}
           <div id="settings-data" className={`${SCROLL_CLS} lg:min-h-[40vh]`}>
             <Section index="04" title="数据">
-              <SettingRow label="导出" desc="导出全部数据，用于备份或迁移。">
-                <a href="/api/export" className="btn btn-secondary btn-sm">
-                  导出全部数据
+              <SettingRow label="AI 分析导出" desc="导出单个结构化 JSON，包含今日摘要、长期基线与全部原始记录，可直接丢给 Gemini / Python 分析。">
+                <div className="flex flex-wrap gap-2">
+                  <a href="/api/export?format=json" className="btn btn-secondary btn-sm">
+                    导出 JSON
+                  </a>
+                  <a href="/api/ai-brief" target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm">
+                    查看 Markdown 简报
+                  </a>
+                </div>
+              </SettingRow>
+              <SettingRow label="单表 CSV" desc="标准单表格式，pandas.read_csv() 可直接读取不报错。">
+                <div className="flex flex-wrap gap-2">
+                  <a href="/api/export?table=health" className="btn btn-secondary btn-sm">
+                    健康数据 CSV
+                  </a>
+                  <a href="/api/export?table=training" className="btn btn-secondary btn-sm">
+                    训练记录 CSV
+                  </a>
+                  <a href="/api/export?table=exercises" className="btn btn-secondary btn-sm">
+                    训练动作 CSV
+                  </a>
+                </div>
+              </SettingRow>
+              <SettingRow label="合并备份" desc="传统三表合一 CSV 备份文件。">
+                <a href="/api/export" className="btn btn-ghost btn-sm">
+                  导出合并 CSV
                 </a>
               </SettingRow>
             </Section>

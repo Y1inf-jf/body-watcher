@@ -1,71 +1,150 @@
-import { exportAllTraining, exportAllGoogleMetrics } from "@/lib/db";
+import { NextRequest } from "next/server";
+import { exportAllTraining, exportAllGoogleMetrics, getActiveCoachNotes } from "@/lib/db";
+import { loadDailyContext } from "@/lib/daily-context";
 
-export async function GET() {
-  const { logs, exercises } = exportAllTraining();
-  const health = exportAllGoogleMetrics();
+function escCsv(v: unknown): string {
+  if (v === null || v === undefined) return "";
+  let s = String(v);
+  // 防公式注入:以 = + - @ 开头的单元格在 Excel 中会被当公式执行,前缀单引号按文本处理。
+  if (/^[=+\-@]/.test(s)) s = `'${s}`;
+  if (s.includes(",") || s.includes('"') || s.includes("\n")) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
 
-  const esc = (v: unknown) => {
-    if (v === null || v === undefined) return "";
-    let s = String(v);
-    // 防公式注入:以 = + - @ 开头的单元格在 Excel 中会被当公式执行,前缀单引号按文本处理。
-    if (/^[=+\-@]/.test(s)) s = `'${s}`;
-    if (s.includes(",") || s.includes('"') || s.includes("\n")) {
-      return `"${s.replace(/"/g, '""')}"`;
-    }
-    return s;
-  };
+const HEALTH_COLS = [
+  "date",
+  "hrv_avg_ms",
+  "hrv_rmssd_deep_ms",
+  "hrv_nonrem_hr",
+  "hrv_entropy",
+  "resting_hr",
+  "respiratory_rate",
+  "spo2_avg",
+  "temp_night_c",
+  "temp_baseline_c",
+  "temp_stddev_30d_c",
+  "weight_kg",
+  "steps",
+  "exercise_count",
+  "exercise_minutes",
+  "sleep_in_bed_minutes",
+  "sleep_deep_minutes",
+  "sleep_rem_minutes",
+  "sleep_light_minutes",
+  "sleep_awake_minutes",
+  "sleep_bedtime",
+  "sleep_wakeup",
+] as const;
 
-  const lines: string[] = [];
-
-  lines.push("=== 训练记录 ===");
-  lines.push("id,date,duration,total_volume,rpe,notes");
+function trainingCsvRows(logs: Record<string, unknown>[]): string[] {
+  const out = ["id,date,title,source,duration,total_volume,rpe,notes"];
   for (const l of logs) {
-    lines.push(`${l.id},${l.date},${esc(l.duration)},${esc(l.total_volume)},${esc(l.rpe)},${esc(l.notes)}`);
+    out.push(
+      [l.id, l.date, l.title, l.source, l.duration, l.total_volume, l.rpe, l.notes].map(escCsv).join(",")
+    );
   }
+  return out;
+}
 
-  lines.push("");
-  lines.push("=== 训练动作 ===");
-  lines.push("id,training_log_id,exercise_name,muscle_group,sets,reps,weight,bodyweight,rpe");
+function exerciseCsvRows(exercises: Record<string, unknown>[]): string[] {
+  const out = ["id,training_log_id,exercise_name,muscle_group,sets,reps,weight,bodyweight,rpe"];
   for (const e of exercises) {
-    lines.push(`${e.id},${e.training_log_id},${esc(e.exercise_name)},${esc(e.muscle_group)},${esc(e.sets)},${esc(e.reps)},${esc(e.weight)},${esc(e.bodyweight)},${esc(e.rpe)}`);
-  }
-
-  lines.push("");
-  lines.push("=== 健康数据(Google 同步)===");
-  lines.push("date,hrv_avg_ms,hrv_rmssd_deep_ms,hrv_nonrem_hr,hrv_entropy,resting_hr,respiratory_rate,spo2_avg,temp_night_c,temp_baseline_c,temp_stddev_30d_c,weight_kg,steps,exercise_count,exercise_minutes,sleep_in_bed_minutes,sleep_deep_minutes,sleep_rem_minutes,sleep_light_minutes,sleep_awake_minutes,sleep_bedtime,sleep_wakeup");
-  for (const h of health) {
-    lines.push(
+    out.push(
       [
-        h.date,
-        h.hrv_avg_ms,
-        h.hrv_rmssd_deep_ms,
-        h.hrv_nonrem_hr,
-        h.hrv_entropy,
-        h.resting_hr,
-        h.respiratory_rate,
-        h.spo2_avg,
-        h.temp_night_c,
-        h.temp_baseline_c,
-        h.temp_stddev_30d_c,
-        h.weight_kg,
-        h.steps,
-        h.exercise_count,
-        h.exercise_minutes,
-        h.sleep_in_bed_minutes,
-        h.sleep_deep_minutes,
-        h.sleep_rem_minutes,
-        h.sleep_light_minutes,
-        h.sleep_awake_minutes,
-        h.sleep_bedtime,
-        h.sleep_wakeup,
+        e.id,
+        e.training_log_id,
+        e.exercise_name,
+        e.muscle_group,
+        e.sets,
+        e.reps,
+        e.weight,
+        e.bodyweight,
+        e.rpe,
       ]
-        .map(esc)
+        .map(escCsv)
         .join(",")
     );
   }
+  return out;
+}
 
-  const csv = lines.join("\n");
-  return new Response(csv, {
+function healthCsvRows(health: Record<string, unknown>[]): string[] {
+  const out = [HEALTH_COLS.join(",")];
+  for (const h of health) {
+    out.push(HEALTH_COLS.map((k) => escCsv(h[k])).join(","));
+  }
+  return out;
+}
+
+export async function GET(req: NextRequest) {
+  const format = req.nextUrl.searchParams.get("format");
+  const table = req.nextUrl.searchParams.get("table");
+
+  const { logs, exercises } = exportAllTraining();
+  const health = exportAllGoogleMetrics();
+
+  if (format === "json") {
+    const ctx = loadDailyContext({ hr: "summary" });
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      today: ctx.today,
+      summary: {
+        readiness: ctx.readiness,
+        recoveryScore: ctx.recoveryScore,
+        trainingStatus: {
+          asOf: ctx.trainingStatus.asOf,
+          acwr: ctx.trainingStatus.acwr,
+          form: ctx.trainingStatus.form,
+          weekly: ctx.trainingStatus.weekly,
+          todayLoad: ctx.trainingStatus.todayLoad,
+          hr: ctx.trainingStatus.hr ?? null,
+        },
+        loadContext: ctx.loadContext,
+        longTerm: ctx.longTerm ?? null,
+        sleepNeed: ctx.sleepNeed,
+      },
+      coach_notes: getActiveCoachNotes(),
+      health_daily: health,
+      training_logs: logs,
+      training_exercises: exercises,
+    };
+    return new Response(JSON.stringify(payload, null, 2), {
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Content-Disposition": "attachment; filename=body-watcher-export.json",
+      },
+    });
+  }
+
+  if (table === "health" || table === "training" || table === "exercises") {
+    const csvRows =
+      table === "health"
+        ? healthCsvRows(health)
+        : table === "training"
+          ? trainingCsvRows(logs)
+          : exerciseCsvRows(exercises);
+    return new Response(csvRows.join("\n"), {
+      headers: {
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition": `attachment; filename=body-watcher-${table}.csv`,
+      },
+    });
+  }
+
+  const lines: string[] = [
+    "=== 训练记录 ===",
+    ...trainingCsvRows(logs),
+    "",
+    "=== 训练动作 ===",
+    ...exerciseCsvRows(exercises),
+    "",
+    "=== 健康数据(Google 同步)===",
+    ...healthCsvRows(health),
+  ];
+
+  return new Response(lines.join("\n"), {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
       "Content-Disposition": "attachment; filename=body-watcher-export.csv",

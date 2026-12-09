@@ -49,6 +49,7 @@ import {
 import { buildNextSessionAdvice } from "../src/lib/next-session";
 import { evaluateSyncHealth } from "../src/lib/sync-health";
 import { getAutoWeeklyReportRange, getWeekRangeForDate } from "../src/lib/weekly-report";
+import { computeLongTermTrends } from "../src/lib/long-term-trends";
 
 function sleepRow(
   date: string,
@@ -1364,5 +1365,89 @@ describe("产品体验闭环与指标辅助", () => {
     });
     // 北京时间周三 → 不触发
     assert.equal(getAutoWeeklyReportRange(new Date("2026-12-09T02:00:00Z"), "Asia/Shanghai"), null);
+  });
+});
+
+describe("长期基线防漂移与健康趋势", () => {
+  test("computeLongTermTrends: 捕捉 RHR 慢性上漂、步数下滑与睡眠碎片化", () => {
+    const rows: GoogleMetricRow[] = [];
+    for (let i = 0; i < 90; i++) {
+      const d = shiftDate("2026-09-11", i);
+      const isRecent = i >= 60;
+      const isLast14 = i >= 76;
+      const isLast5 = i >= 85;
+      rows.push({
+        date: d,
+        resting_hr: i < 30 ? 73.5 : i < 60 ? 76.5 : 79.0,
+        steps: i < 45 ? 6500 : isLast14 ? 4000 : 5800,
+        sleep_in_bed_minutes: 490,
+        sleep_awake_minutes: isLast5 && i % 2 === 0 ? 42 : 12,
+        sleep_deep_minutes: isLast5 && i === 86 ? 55 : 95,
+        sleep_bedtime: isRecent ? "00:10" : "23:15",
+      });
+    }
+    const lt = computeLongTermTrends(rows, "2026-12-09");
+    assert.equal(lt.rhr.drifting, true);
+    assert.ok((lt.rhr.driftBpm ?? 0) >= 5);
+    assert.equal(lt.steps.declining, true);
+    assert.ok((lt.steps.dropPct ?? 0) <= -25);
+    assert.equal(lt.sleepQuality.fragmented, true);
+    assert.equal(lt.sleepQuality.lateBedtime, true);
+
+    // 样本不足 45 天时不误报
+    const shortLt = computeLongTermTrends(rows.slice(-30), "2026-12-09");
+    assert.equal(shortLt.rhr.drifting, false);
+    assert.equal(shortLt.steps.declining, false);
+
+    // 稳定序列不误报
+    const steady: GoogleMetricRow[] = rows.map((r) => ({
+      ...r,
+      resting_hr: 74,
+      steps: 6500,
+      sleep_awake_minutes: 10,
+      sleep_deep_minutes: 95,
+      sleep_bedtime: "23:10",
+    }));
+    const steadyLt = computeLongTermTrends(steady, "2026-12-09");
+    assert.equal(steadyLt.rhr.drifting, false);
+    assert.equal(steadyLt.steps.declining, false);
+    assert.equal(steadyLt.sleepQuality.fragmented, false);
+  });
+
+  test("RHR 慢性上漂旗标会封顶恢复分并防止病后回归期给正常练假结论", () => {
+    const rows: GoogleMetricRow[] = [];
+    for (let i = 0; i < 60; i++) {
+      rows.push({
+        date: shiftDate("2026-10-11", i),
+        hrv_avg_ms: i === 59 ? 46 : 42,
+        resting_hr: i < 30 ? 73 : i === 59 ? 77 : 78,
+        sleep_in_bed_minutes: 490,
+        sleep_awake_minutes: 10,
+      });
+    }
+    const features = computeRecoveryFeatures(rows.slice(-35));
+    const lt = computeLongTermTrends(rows, "2026-12-09");
+    assert.equal(lt.rhr.drifting, true);
+    features.longTerm = lt;
+
+    const score = computeRecoveryScore(features);
+    assert.ok(score.flags.some((fl) => /静息心率慢性上漂/.test(fl)));
+    assert.ok((score.score ?? 100) <= 66);
+
+    const status = computeTrainingStatus([], { today: "2026-12-09" });
+    const ready = computeReadiness(status, score, {
+      loadContext: {
+        phase: "return",
+        reason: "illness",
+        resumeDate: "2026-12-05",
+        week: 1,
+        weekLoad: 71,
+        weekCap: 67,
+        remaining: -4,
+        note: "回归期第 1 周（病后）",
+      },
+    });
+    assert.equal(ready.level, "downgrade");
+    assert.equal(ready.headline, "主动降档");
   });
 });

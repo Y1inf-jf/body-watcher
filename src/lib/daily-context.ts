@@ -44,6 +44,7 @@ import {
 import { computeReadiness, type Readiness } from "./readiness";
 import { latestManualSleepQuality, mergeManualHealth } from "./health-merge";
 import { computeLoadContext, shiftDate, type LoadContext } from "./load-context";
+import { computeLongTermTrends, type LongTermTrends } from "./long-term-trends";
 import { correctDurations, extraActivities } from "./session-merge";
 import type { ExerciseSession } from "./google/exercise-metrics";
 
@@ -60,6 +61,8 @@ export interface DailyContext {
   readiness: Readiness;
   /** 回归期判定(停训/生病后的逐周负荷上限) */
   loadContext: LoadContext;
+  /** 近 90 天长期基线漂移/步数/睡眠碎片化诊断 */
+  longTerm?: LongTermTrends;
   /** 最近一次训练日期(DESC 查询取首条),洞察的"停训空窗"规则用 */
   lastSessionDate: string | null;
   /** 原始训练记录(DESC,新→旧)。动作基线、周负荷汇总等要明细的调用方直接复用,不必再查一次 */
@@ -90,6 +93,11 @@ export function deriveDailyContext(inp: DailyInputs): DailyContext {
   const hr = inp.hr ?? "none";
   const merged = mergeManualHealth(inp.googleRows, inp.healthMetrics);
   const recoveryFeatures = computeRecoveryFeatures(merged, { sleepTargets: inp.sleepTargets });
+  const longTerm =
+    inp.hrRows && inp.hrRows.length >= 45
+      ? computeLongTermTrends(inp.hrRows, inp.today)
+      : undefined;
+  if (longTerm) recoveryFeatures.longTerm = longTerm;
   const recoveryScore = computeRecoveryScore(recoveryFeatures);
 
   // 训记计时不准时以手环 WORKOUT 时长为准;打球等只在手环里的运动折算后计入。
@@ -135,6 +143,7 @@ export function deriveDailyContext(inp: DailyInputs): DailyContext {
     sleepNeed,
     readiness,
     loadContext,
+    longTerm,
     // logs 是 DESC:首条即最近一次训练。
     lastSessionDate: logs.length > 0 ? String(logs[0].date) : null,
     trainingLogs: logs,

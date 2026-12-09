@@ -66,6 +66,23 @@ export default function DashboardPage() {
   const [data, setData] = useState<DashboardData | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [tab, setTab] = useState<TabKey>("trend");
+  const [briefState, setBriefState] = useState<"idle" | "copying" | "copied" | "err">("idle");
+
+  const copyAiBrief = async () => {
+    if (briefState === "copying") return;
+    setBriefState("copying");
+    try {
+      const res = await fetch("/api/ai-brief");
+      if (!res.ok) throw new Error("failed");
+      const text = await res.text();
+      await navigator.clipboard.writeText(text);
+      setBriefState("copied");
+      setTimeout(() => setBriefState("idle"), 2500);
+    } catch {
+      setBriefState("err");
+      setTimeout(() => setBriefState("idle"), 2500);
+    }
+  };
 
   // 供「重试」按钮调用：重置错误态并重新请求。
   const fetchData = useCallback(() => {
@@ -306,9 +323,25 @@ export default function DashboardPage() {
         </Section>
       )}
 
-      <footer className="pt-10 text-xs text-ink-3">
+      <footer className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-10 text-xs text-ink-3">
+        <button
+          type="button"
+          onClick={copyAiBrief}
+          className="underline-offset-4 hover:text-ink hover:underline"
+        >
+          {briefState === "copying"
+            ? "生成简报中…"
+            : briefState === "copied"
+              ? "已复制 AI 简报，可直接粘贴给 Gemini"
+              : briefState === "err"
+                ? "复制失败，请重试"
+                : "复制 AI 简报"}
+        </button>
+        <a href="/api/export?format=json" className="underline-offset-4 hover:text-ink hover:underline">
+          导出 JSON（适合 AI 分析）
+        </a>
         <a href="/api/export" className="underline-offset-4 hover:text-ink hover:underline">
-          导出全部数据
+          导出合并 CSV
         </a>
       </footer>
     </div>

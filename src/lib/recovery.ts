@@ -1,6 +1,7 @@
 // 恢复特征计算：把设备原始指标变成带基线参照的结构化信号。
 // 纯函数、无副作用（与 formulas.ts 同风格），供 agent 工具和日后的 Recovery 分算法复用。
 // 约定：传入的 metricsRows 按日期升序（旧→新），最后一行视为"今天"。
+import type { LongTermTrends } from "./long-term-trends";
 
 export interface GoogleMetricRow {
   date: string;
@@ -92,6 +93,7 @@ export interface RecoveryFeatures {
   sleep: SleepSummary;
   targets: SleepTargets; // 回显用户目标,供 UI/LLM 说明口径
   steps7dTotal: number | null;
+  longTerm?: LongTermTrends;
   note: string;
 }
 
@@ -443,6 +445,10 @@ export function computeRecoveryScore(f: RecoveryFeatures): RecoveryScore {
   // 只打旗标压档(封顶黄色),不直接进恢复分公式——样本还少,权重给不出来。
   if (f.temp.deviationC != null && f.temp.deviationC >= 1) {
     flags.push(`皮肤温度偏高（+${f.temp.deviationC}°C）`);
+  }
+  // 长期基线防漂移：30 天窗口会慢慢适应慢性疲劳，需对照近 90 天最佳基线。
+  if (f.longTerm?.rhr.drifting && f.longTerm.rhr.vsBestBpm !== null) {
+    flags.push(`静息心率慢性上漂（较90天最佳 +${f.longTerm.rhr.vsBestBpm} bpm）`);
   }
 
   // 静息心率取负：越高恢复越差。

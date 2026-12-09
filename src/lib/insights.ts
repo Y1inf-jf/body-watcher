@@ -88,4 +88,67 @@ export function computeInsights(ctx?: DailyContext): void {
     // 积压清完了就让横幅当场消失,而不是挂到隔天。
     clearInsight("advice_stale", today);
   }
+
+  // 6. 静息心率 90 天慢性上漂:防 30 天滚动基线适应疲劳而掩盖真实恢复不足。
+  const lt = context.longTerm;
+  if (fresh && lt?.rhr.drifting && lt.rhr.driftBpm !== null && lt.rhr.best30dMean !== null) {
+    upsertInsight(
+      "rhr_drift",
+      today,
+      "warn",
+      `静息心率慢性上漂（+${lt.rhr.driftBpm} bpm）`,
+      `近 30 天均值 ${lt.rhr.recent30dMean} bpm，比 90 天最佳基线 ${lt.rhr.best30dMean} bpm 偏高（今日 ${lt.rhr.latest} bpm）。短期恢复分可能偏乐观，建议盯紧晨间静息心率逐步回落。`
+    );
+  } else {
+    clearInsight("rhr_drift", today);
+  }
+
+  // 7. 病后深层恢复期反弹假象:HRV 往往先于真实体感回升,叠加额度用满提醒控 RPE。
+  if (
+    context.loadContext.phase === "return" &&
+    context.loadContext.reason === "illness" &&
+    (context.loadContext.week <= 1 ||
+      (context.loadContext.remaining !== null && context.loadContext.remaining <= 0))
+  ) {
+    const capFull = context.loadContext.remaining !== null && context.loadContext.remaining <= 0;
+    upsertInsight(
+      "post_illness_rebound",
+      today,
+      "warn",
+      `病后深层恢复期${capFull ? "（本周额度已满）" : ""}`,
+      `大病或发热后 HRV 常先于免疫/神经修复反弹。本周强度建议控在 RPE 7 左右，避免大重量力竭组，优先等静息心率稳步回落。`
+    );
+  } else {
+    clearInsight("post_illness_rebound", today);
+  }
+
+  // 8. 日常步数 / NEAT 明显下滑
+  if (fresh && lt?.steps.declining && lt.steps.dropPct !== null && lt.steps.recent14dMean !== null && lt.steps.best30dMean !== null) {
+    upsertInsight(
+      "steps_drop",
+      today,
+      "info",
+      `日常步数下滑 ${Math.abs(lt.steps.dropPct)}%`,
+      `近 14 天日均 ${lt.steps.recent14dMean.toLocaleString()} 步（此前最佳窗口 ${lt.steps.best30dMean.toLocaleString()} 步）。日常活动量下降会加重白天昏沉感，建议白天抽 15–20 分钟户外散步。`
+    );
+  } else {
+    clearInsight("steps_drop", today);
+  }
+
+  // 9. 近期睡眠碎片化（夜间清醒偏多或深睡偏少）
+  if (fresh && lt?.sleepQuality.fragmented) {
+    const sq = lt.sleepQuality;
+    const parts = [`近 5 晚有 ${sq.fragmentedNights5d} 晚睡眠较碎`];
+    if (sq.recent5dMaxAwake !== null) parts.push(`最高夜间清醒 ${sq.recent5dMaxAwake} 分钟`);
+    if (sq.avgBedtime5d) parts.push(`平均入睡 ${sq.avgBedtime5d}`);
+    upsertInsight(
+      "sleep_fragmented",
+      today,
+      "info",
+      "近期睡眠有碎片化干扰",
+      `${parts.join("，")}。账面时长够但深睡/连续性受打断也会让人越睡越困，尽量提前入睡并减少睡前刺激。`
+    );
+  } else {
+    clearInsight("sleep_fragmented", today);
+  }
 }

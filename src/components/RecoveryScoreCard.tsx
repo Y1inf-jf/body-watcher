@@ -116,12 +116,18 @@ export default function RecoveryScoreCard({
           value={restingHr.value != null ? `${restingHr.value} bpm` : "今日无数据"}
           sub={
             restingHr.deviationBpm != null
-              ? `${restingHr.deviationBpm > 0 ? "+" : ""}${restingHr.deviationBpm} bpm · 基线 ${restingHr.baselineMean ?? "—"}`
+              ? `${restingHr.deviationBpm > 0 ? "+" : ""}${restingHr.deviationBpm} bpm · 基线 ${restingHr.baselineMean ?? "—"}${
+                  features.longTerm?.rhr.best30dMean != null &&
+                  features.longTerm.rhr.vsBestBpm != null &&
+                  features.longTerm.rhr.vsBestBpm >= 2
+                    ? ` · 90天最佳 ${features.longTerm.rhr.best30dMean}`
+                    : ""
+                }`
               : restingHr.value == null && restingHr.ready
                 ? `基线 ${restingHr.baselineMean ?? "—"} · 今日未计入`
                 : "基线累计中"
           }
-          warn={restingHr.deviationBpm != null && restingHr.deviationBpm >= 5}
+          warn={(restingHr.deviationBpm != null && restingHr.deviationBpm >= 5) || Boolean(features.longTerm?.rhr.drifting)}
         />
         <SignalRow
           label="昨晚睡眠"
@@ -147,6 +153,18 @@ export default function RecoveryScoreCard({
               : "设目标或需 ≥7 天睡眠数据"
           }
         />
+        {features.longTerm?.steps.recent14dMean != null && (
+          <SignalRow
+            label="日常步数"
+            value={`近14天 ${features.longTerm.steps.recent14dMean.toLocaleString()} 步/天`}
+            sub={
+              features.longTerm.steps.best30dMean != null && features.longTerm.steps.dropPct != null
+                ? `90天最佳 ${features.longTerm.steps.best30dMean.toLocaleString()}（${features.longTerm.steps.dropPct >= 0 ? "+" : ""}${features.longTerm.steps.dropPct}%）`
+                : "近 14 天日均"
+            }
+            warn={features.longTerm.steps.declining}
+          />
+        )}
       </dl>
 
       <Disclosure summary="怎么算的" meta="50 = 你的正常水平" className="mt-2 border-t border-line">
@@ -157,6 +175,9 @@ export default function RecoveryScoreCard({
             <p className="font-mono text-xs text-ink-3">正态映射 → {score.score} 分</p>
           </div>
         )}
+        <p className="mt-2 text-xs text-ink-3">
+          同时核对近 90 天静息心率长期基线，若 30 天均值持续上漂 ≥2.5 bpm 会触发防漂移预警，避免短期反弹打出假高分。
+        </p>
       </Disclosure>
     </Section>
   );
