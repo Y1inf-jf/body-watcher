@@ -8,6 +8,16 @@ import { GeistMono } from "geist/font/mono";
 export const metadata: Metadata = {
   title: "Body Watcher",
   description: "个人力量训练分析工具",
+  manifest: "/manifest.json",
+  icons: {
+    icon: "/icon.svg",
+    apple: "/icon.svg",
+  },
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "Body Watcher",
+  },
 };
 
 export const viewport: Viewport = {

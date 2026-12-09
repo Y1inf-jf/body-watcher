@@ -98,9 +98,14 @@ export default function ReadinessCard({
   );
 }
 
-// 建议闭环反馈:卡片主体展示的是今天的恢复结论,而回填目标由后端选定——
-// 晨访时优先递最近一条未回填的往日建议(通常是昨天,练完当晚不看站的人早上补),
-// 无积压则挂今天这条。选完即写库,教练下次会读到。
+const QUICK_FEELINGS: { label: string; status: AdviceView["status"]; rpe: number | null; note: string | null }[] = [
+  { label: "轻松", status: "followed", rpe: 6, note: "轻松" },
+  { label: "刚好", status: "followed", rpe: 7, note: "刚好" },
+  { label: "偏累", status: "followed", rpe: 9, note: "偏累" },
+  { label: "未采纳", status: "skipped", rpe: null, note: null },
+];
+
+// 建议闭环反馈:默认 1 次点击即可完成闭环,需要补文字或改数字时再展开详细表单。
 function AdviceFeedback({
   advice,
   today,
@@ -112,8 +117,8 @@ function AdviceFeedback({
 }) {
   const [editing, setEditing] = useState(false);
   const [picked, setPicked] = useState<AdviceView["status"]>(advice.status);
-  const [rpe, setRpe] = useState("");
-  const [notes, setNotes] = useState("");
+  const [rpe, setRpe] = useState(advice.felt_rpe ? String(advice.felt_rpe) : "");
+  const [notes, setNotes] = useState(advice.body_notes ?? "");
   const [saving, setSaving] = useState(false);
 
   const resolved = advice.status !== "pending" && !editing;
@@ -124,14 +129,14 @@ function AdviceFeedback({
       ? Math.round((Date.parse(today) - Date.parse(advice.date)) / 86400000)
       : 0;
   const dayLabel = dayDiff === 1 ? "昨天" : dayDiff > 1 ? advice.date.slice(5) : "";
-  const question = dayDiff >= 1 ? `${dayLabel}这条建议，做到了吗？` : "这条建议，今天做到了吗？";
+  const question = dayDiff >= 1 ? `${dayLabel}这条建议，练后感觉如何？` : "今天练完感觉如何？";
 
-  const pick = (s: AdviceView["status"]) => {
-    setPicked(s);
-    setEditing(true);
-  };
-
-  const submit = async () => {
+  const saveFeedback = async (
+    nextStatus: AdviceView["status"],
+    feltRpe: number | null,
+    bodyNotes: string | null
+  ) => {
+    if (nextStatus === "pending" || saving) return;
     setSaving(true);
     try {
       const res = await fetch("/api/advice", {
@@ -139,9 +144,9 @@ function AdviceFeedback({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           id: advice.id,
-          status: picked,
-          felt_rpe: rpe ? parseInt(rpe) : null,
-          body_notes: notes.trim() || null,
+          status: nextStatus,
+          felt_rpe: feltRpe,
+          body_notes: bodyNotes,
         }),
       });
       if (res.ok) {
@@ -153,6 +158,9 @@ function AdviceFeedback({
       setSaving(false);
     }
   };
+
+  const submit = () =>
+    saveFeedback(picked, rpe ? parseInt(rpe) : null, notes.trim() || null);
 
   return (
     <div className="mt-6 rounded-md border border-line bg-surface p-4">
@@ -185,13 +193,13 @@ function AdviceFeedback({
             修改
           </button>
         </div>
-      ) : (
+      ) : editing ? (
         <div className="mt-2 space-y-2">
           <div className="flex flex-wrap gap-1.5">
             {(["followed", "partial", "skipped"] as const).map((s) => (
               <button
                 key={s}
-                onClick={() => pick(s)}
+                onClick={() => setPicked(s)}
                 aria-pressed={picked === s}
                 className="chip"
               >
@@ -223,15 +231,38 @@ function AdviceFeedback({
             >
               {saving ? "保存中" : "记录"}
             </button>
-            {advice.status !== "pending" && (
-              <button
-                onClick={() => setEditing(false)}
-                className="btn btn-ghost btn-sm"
-              >
-                取消
-              </button>
-            )}
+            <button
+              onClick={() => setEditing(false)}
+              className="btn btn-ghost btn-sm"
+            >
+              取消
+            </button>
           </div>
+        </div>
+      ) : (
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap gap-1.5">
+            {QUICK_FEELINGS.map((q) => (
+              <button
+                key={q.label}
+                disabled={saving}
+                onClick={() => saveFeedback(q.status, q.rpe, q.note)}
+                className="chip"
+              >
+                {q.label}
+              </button>
+            ))}
+          </div>
+          <button
+            onClick={() => {
+              setPicked("followed");
+              setEditing(true);
+            }}
+            disabled={saving}
+            className="btn btn-ghost btn-sm shrink-0 text-ink-3"
+          >
+            详细填写
+          </button>
         </div>
       )}
     </div>

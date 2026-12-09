@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { HrDay, HrLoadStatus, TrainingStatus } from "@/lib/training-status";
 import type { LoadContext } from "@/lib/load-context";
 import { ACWR_ZONE_META, FORM_ZONE_META } from "@/lib/zone-meta";
@@ -107,10 +108,16 @@ export default function TrainingStatusCard({
       {status.allSessionsEstimated ? (
         <p className="mt-3 text-xs text-zone-amber">
           无 RPE 模式：负荷按组数和时长估算，仅用于看趋势；估算出的“负荷偏低”不会触发加量建议。
+          <Link href="/settings#settings-profile" className="ml-1 underline underline-offset-2">
+            可设默认 RPE
+          </Link>
         </p>
       ) : status.estimatedSessions > 0 ? (
         <p className="mt-3 text-xs text-zone-amber">
           {status.estimatedSessions}/{status.totalSessions} 次训练的负荷由组数和时长估算，趋势请结合手环心率负荷对照。
+          <Link href="/settings#settings-profile" className="ml-1 underline underline-offset-2">
+            设默认 RPE 平滑口径
+          </Link>
         </p>
       ) : null}
 
@@ -143,6 +150,27 @@ export default function TrainingStatusCard({
       )}
 
       {status.hr && <HrLoadLine hr={status.hr} />}
+
+      <Disclosure summary="指标怎么看" meta="ACWR · Form · 单调性" className="mt-3 border-t border-line">
+        <div className="space-y-1.5 text-xs leading-relaxed text-ink-2">
+          <p>
+            <span className="text-ink">单次负荷 AU</span> = RPE × 时长(分钟) ÷ 6（RPE 10 练 1 小时 = 100 AU）。
+          </p>
+          <p>
+            <span className="text-ink">ACWR</span> = 近 7 天急性负荷 ÷ 近 28 天慢性水平
+            {status.acwr.value !== null ? `（当前 ${status.acwr.acute} ÷ ${status.acwr.chronic} = ${status.acwr.value.toFixed(2)}）` : ""}
+            ；0.8–1.3 匹配度最好，&gt;1.5 代表加量过猛。
+          </p>
+          <p>
+            <span className="text-ink">Form</span> = 42 天体能(CTL) − 7 天疲劳(ATL)
+            {status.form.value !== null ? `（当前 ${status.form.fitness} − ${status.form.fatigue} = ${status.form.value > 0 ? "+" : ""}${status.form.value}）` : ""}
+            ；&gt;+5 新鲜可冲，&lt;-10 需注意疲劳积累。
+          </p>
+          <p>
+            <span className="text-ink">单调性</span> = 近 7 天日均负荷 ÷ 标准差，&lt;2 为佳，过高说明每天负荷过于雷同、缺乏轻重交替。
+          </p>
+        </div>
+      </Disclosure>
     </Section>
   );
 }

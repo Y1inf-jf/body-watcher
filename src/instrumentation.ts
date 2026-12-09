@@ -36,6 +36,7 @@ export async function register() {
         m.settleDaily(ctx);
         return import("@/lib/insights").then((ins) => ins.computeInsights(ctx));
       })
+      .then(() => import("@/lib/weekly-report").then((w) => w.maybeAutoGenerateWeeklySummary()))
       .catch((err) => console.error("[daily-settle]", err instanceof Error ? err.message : err));
   };
 

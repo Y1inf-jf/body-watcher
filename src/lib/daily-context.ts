@@ -8,8 +8,10 @@
 // 那天就没有 advice_log / recovery_snapshots 记录——月报(读 recovery_snapshots)出现空洞,
 // 建议回填闭环(依赖 daily 记录)也断链。所以把写入抽成 settleDaily,由同步流程与总览页共用。
 import {
+  autoResolveStaleDailyAdvice,
   getFirstTrainingDate,
   getSleepTargets,
+  getUserProfile,
   queryExerciseSessions,
   queryGoogleDailyMetricsRange,
   queryHealthMetrics,
@@ -79,6 +81,8 @@ export interface DailyInputs {
   firstTrainingDate?: string | null;
   /** 心率负荷用的长窗口设备行(升序);缺省用 googleRows */
   hrRows?: GoogleMetricRow[];
+  /** 训记未填 RPE 时的个人默认强度 */
+  defaultRpe?: number | null;
 }
 
 /** 纯函数:给定原始输入算出当天全部派生结果。loadDailyContext 与回放脚本共用。 */
@@ -96,7 +100,12 @@ export function deriveDailyContext(inp: DailyInputs): DailyContext {
     inp.firstTrainingDate === undefined
       ? undefined
       : [inp.firstTrainingDate, ...extras.map((a) => a.date)].filter((d): d is string => !!d).sort()[0] ?? null;
-  const trainingStatus = computeTrainingStatus(logs, { today: inp.today, extraActivities: extras, historyStart });
+  const trainingStatus = computeTrainingStatus(logs, {
+    today: inp.today,
+    extraActivities: extras,
+    historyStart,
+    defaultRpe: inp.defaultRpe,
+  });
   if (hr !== "none") {
     const hrSrc = inp.hrRows ?? inp.googleRows;
     trainingStatus.hr = computeHrLoadStatus(hrLoadsByDateFromRows(hrSrc), inp.today, {
@@ -160,6 +169,7 @@ export function loadDailyContext(
     sessions: queryExerciseSessions(loadDays),
     sleepTargets: getSleepTargets(),
     firstTrainingDate: getFirstTrainingDate(),
+    defaultRpe: getUserProfile().defaultRpe,
     hr: opts.hr,
   });
 }
@@ -174,6 +184,8 @@ export function loadDailyContext(
  */
 export function settleDaily(ctx: DailyContext): { today: string; advice: AdviceRow } {
   const advice = upsertDailyAdvice(ctx.today, ctx.readiness.headline, ctx.readiness.detail);
+  const extraTrainedDates = new Set(ctx.trainingStatus.extraActivities.map((a) => a.date));
+  autoResolveStaleDailyAdvice(shiftDate(ctx.today, -2), extraTrainedDates);
   upsertRecoverySnapshot({
     date: ctx.today,
     score: ctx.recoveryScore.score,

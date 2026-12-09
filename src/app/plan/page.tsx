@@ -89,6 +89,7 @@ export default function PlanPage() {
   }, [messages]);
 
   const [composing, setComposing] = useState(false);
+  const queryHandledRef = useRef(false);
   const send = useCallback(
     async (text: string) => {
       const content = text.trim();
@@ -164,6 +165,30 @@ export default function PlanPage() {
     sessionIdRef.current = null;
     setMessages([]);
   };
+
+  // 从总览页“下次课参考”跳转进来时读取 ?prompt=&auto=1，避免 useSearchParams 触发 Suspense 静态预渲染限制。
+  useEffect(() => {
+    if (queryHandledRef.current) return;
+    const params = new URLSearchParams(window.location.search);
+    const prompt = params.get("prompt")?.trim();
+    if (!prompt) return;
+    queryHandledRef.current = true;
+    const auto = params.get("auto") === "1";
+    window.history.replaceState({}, "", "/plan");
+    void (async () => {
+      openRequestIdRef.current = null;
+      setSessionId(null);
+      sessionIdRef.current = null;
+      setMessages([]);
+      setComposing(true);
+      setMobileView("chat");
+      if (auto) {
+        await send(prompt);
+      } else {
+        setInput(prompt);
+      }
+    })();
+  }, [send]);
 
   // 新建对话草稿:不立刻建会话,首条消息发出时由服务端落库,避免空会话堆积。
   const newChat = () => {

@@ -127,6 +127,14 @@ function createTables(db: Database.Database) {
       created_at TEXT DEFAULT (datetime('now', 'localtime'))
     );
 
+    CREATE TABLE IF NOT EXISTS weekly_reports (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      week_start TEXT NOT NULL UNIQUE,
+      week_end TEXT NOT NULL,
+      content TEXT NOT NULL,
+      created_at TEXT DEFAULT (datetime('now', 'localtime'))
+    );
+
     CREATE TABLE IF NOT EXISTS training_template (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL,
@@ -416,6 +424,8 @@ export interface UserProfile {
   schedule: string;
   /** 饮食约束(忌口/疾病相关),空=未设 */
   diet: string;
+  /** 训记未填 RPE 时的个人默认强度(4-9.5),null=按组数和时长估算 */
+  defaultRpe: number | null;
   /** 每周固定训练安排,7 项对应周一~周日,空串=休息/未安排;全空=未跟固定计划 */
   weeklySplit: string[];
 }
@@ -431,6 +441,7 @@ const EMPTY_PROFILE: UserProfile = {
   equipment: "",
   schedule: "",
   diet: "",
+  defaultRpe: null,
   weeklySplit: ["", "", "", "", "", "", ""],
 };
 
@@ -479,6 +490,7 @@ export function setUserProfile(profile: UserProfile): void {
     p.equipment.trim() !== "" ||
     p.schedule.trim() !== "" ||
     p.diet.trim() !== "" ||
+    p.defaultRpe !== null ||
     p.weeklySplit.some((s) => s.trim() !== "");
   if (!hasAny) deleteSetting(USER_PROFILE_KEY);
   else setSetting(USER_PROFILE_KEY, JSON.stringify(p));
@@ -925,14 +937,58 @@ export function countStalePendingAdvice(days: number): number {
   return row.n;
 }
 
-// 最近一条待回填的往日日建议(晨访场景:昨晚练完,今早来补昨天的闭环)。
-export function getLatestPendingDailyAdviceBefore(date: string): AdviceRow | undefined {
+// 最近一条待回填的往日日建议(晨访场景:昨晚练完,今早来补昨天的闭环);minDate 限定只看最近几天。
+export function getLatestPendingDailyAdviceBefore(date: string, minDate?: string): AdviceRow | undefined {
   const db = getDb();
+  if (minDate) {
+    return db
+      .prepare(
+        "SELECT * FROM advice_log WHERE source = 'daily' AND status = 'pending' AND date < ? AND date >= ? ORDER BY date DESC, id DESC LIMIT 1"
+      )
+      .get(date, minDate) as AdviceRow | undefined;
+  }
   return db
     .prepare(
       "SELECT * FROM advice_log WHERE source = 'daily' AND status = 'pending' AND date < ? ORDER BY date DESC, id DESC LIMIT 1"
     )
     .get(date) as AdviceRow | undefined;
+}
+
+// 超过回填窗口的历史 pending 日建议自动按实际训练记录销账归档,避免积压拖垮体验。
+export function autoResolveStaleDailyAdvice(
+  beforeDate: string,
+  extraTrainedDates?: Set<string>
+): number {
+  const db = getDb();
+  const pending = db
+    .prepare("SELECT id, date, headline FROM advice_log WHERE source = 'daily' AND status = 'pending' AND date < ?")
+    .all(beforeDate) as { id: number; date: string; headline: string }[];
+  if (pending.length === 0) return 0;
+
+  const trainedRows = db.prepare("SELECT DISTINCT date FROM training_log").all() as { date: string }[];
+  const trainedDates = new Set(trainedRows.map((r) => r.date));
+  if (extraTrainedDates) {
+    for (const d of extraTrainedDates) trainedDates.add(d);
+  }
+
+  const update = db.prepare(`
+    UPDATE advice_log
+       SET status = ?,
+           body_notes = COALESCE(body_notes, '自动按记录归档'),
+           resolved_at = datetime('now', 'localtime')
+     WHERE id = ?
+  `);
+  const tx = db.transaction(() => {
+    let changed = 0;
+    for (const row of pending) {
+      const restAdvice = /休|恢复|别硬撑/.test(row.headline);
+      const trained = trainedDates.has(row.date);
+      const status: AdviceStatus = restAdvice ? (trained ? "skipped" : "followed") : trained ? "followed" : "skipped";
+      changed += update.run(status, row.id).changes;
+    }
+    return changed;
+  });
+  return tx();
 }
 
 // --- Insights(主动洞察:sync 后规则引擎产出,总览横幅展示,可关掉) ---
@@ -1068,6 +1124,47 @@ export function listPeriodReports(kind: "monthly", limit: number = 12): PeriodRe
 export function deletePeriodReport(id: number): void {
   const db = getDb();
   db.prepare("DELETE FROM period_reports WHERE id = ?").run(id);
+}
+
+// --- Weekly reports (自动/手动周报存档) ---
+
+export interface WeeklyReport {
+  id: number;
+  week_start: string;
+  week_end: string;
+  content: string;
+  created_at: string;
+}
+
+export function saveWeeklyReport(weekStart: string, weekEnd: string, content: string): number {
+  const db = getDb();
+  db.prepare(`
+    INSERT INTO weekly_reports (week_start, week_end, content, created_at)
+    VALUES (?, ?, ?, datetime('now', 'localtime'))
+    ON CONFLICT(week_start) DO UPDATE SET
+      week_end = excluded.week_end,
+      content = excluded.content,
+      created_at = excluded.created_at
+  `).run(weekStart, weekEnd, content);
+  const row = db.prepare("SELECT id FROM weekly_reports WHERE week_start = ?").get(weekStart) as { id: number };
+  return row.id;
+}
+
+export function listWeeklyReports(limit: number = 12): WeeklyReport[] {
+  const db = getDb();
+  return db
+    .prepare("SELECT * FROM weekly_reports ORDER BY week_start DESC, id DESC LIMIT ?")
+    .all(limit) as WeeklyReport[];
+}
+
+export function getWeeklyReportByStart(weekStart: string): WeeklyReport | undefined {
+  const db = getDb();
+  return db.prepare("SELECT * FROM weekly_reports WHERE week_start = ?").get(weekStart) as WeeklyReport | undefined;
+}
+
+export function deleteWeeklyReport(id: number): void {
+  const db = getDb();
+  db.prepare("DELETE FROM weekly_reports WHERE id = ?").run(id);
 }
 
 // --- Coach notes (教练笔记:跨会话的个人情况记忆) ---
@@ -1676,13 +1773,18 @@ export function getLastSyncLog() {
 }
 
 export function getLastSuccessfulSyncDate(): string | null {
+  const row = getLastSuccessfulSyncAt();
+  return row ? row.slice(0, 10) : null;
+}
+
+export function getLastSuccessfulSyncAt(): string | null {
   const db = getDb();
   const row = db.prepare(`
     SELECT finished_at FROM google_sync_log
     WHERE status = 'success' AND finished_at IS NOT NULL
     ORDER BY id DESC LIMIT 1
   `).get() as { finished_at: string } | undefined;
-  return row ? row.finished_at.slice(0, 10) : null;
+  return row ? row.finished_at : null;
 }
 
 // --- XunJi (训记) sync ---

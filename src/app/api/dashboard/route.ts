@@ -6,6 +6,9 @@ import {
   queryMuscleRecovery,
 } from "@/lib/db";
 import { loadDailyContext, settleDaily } from "@/lib/daily-context";
+import { shiftDate } from "@/lib/load-context";
+import { buildNextSessionAdvice, type MuscleRecoveryRow } from "@/lib/next-session";
+import { getSyncHealth } from "@/lib/sync-health";
 
 export async function GET() {
   // 单一口径:派生结果由 lib/daily-context.ts 统一计算,与洞察规则、日结、教练工具共用,
@@ -26,12 +29,20 @@ export async function GET() {
   const muscleRecovery = queryMuscleRecovery();
   const recentTrainings = getRecentTrainings(5);
 
-  // 日结:日建议落档 + 恢复快照存档。原先只在总览页写,导致没打开页面的日子
-  // 在月报里缺快照、建议回填链断裂;现在与同步流程共用同一个 settleDaily。
+  // 日结:日建议落档 + 恢复快照存档(内含超过 2 天的历史 pending 自动归档)。
   const todayAdvice = settleDaily(ctx).advice;
-  // 回填条目标:优先最近一条未回填的往日建议(用户晚上练、隔天早上来补昨天的闭环),
-  // 无积压则挂今天这条(晚间来访可当天闭环)。
-  const advice = getLatestPendingDailyAdviceBefore(today) ?? todayAdvice;
+  // 回填条目标:只看最近 2 天内未回填的往日建议,无积压则挂今天这条。
+  const advice = getLatestPendingDailyAdviceBefore(today, shiftDate(today, -2)) ?? todayAdvice;
+  const nextSession = buildNextSessionAdvice({
+    trainingLogs: ctx.trainingLogs,
+    muscleRecovery: muscleRecovery as MuscleRecoveryRow[],
+    readiness,
+    recoveryScore,
+    trainingStatus,
+    loadContext,
+    today,
+  });
+  const syncAlerts = getSyncHealth();
 
   // 趋势图数据:设备指标为主,手动录入补缺(体脂只有手动来源)。日期升序。
   const byDate = new Map<
@@ -94,6 +105,8 @@ export async function GET() {
     loadContext,
     today,
     advice,
+    nextSession,
+    syncAlerts,
     insights: getActiveInsights(),
     chartSeries,
   });

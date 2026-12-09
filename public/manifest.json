@@ -1,0 +1,17 @@
+{
+  "name": "Body Watcher",
+  "short_name": "BodyWatcher",
+  "description": "个人身体恢复与力量训练分析",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0c0c0b",
+  "theme_color": "#0c0c0b",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

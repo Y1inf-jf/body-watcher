@@ -40,9 +40,12 @@ function validRpe(v: unknown): number | null {
   return v != null && Number.isFinite(n) && n > 0 ? n : null;
 }
 
-// 单次训练 → 负荷。RPE 来源优先级:会话 rpe → 动作 rpe 均值(训记镜像)→ 启发式估计。
+// 单次训练 → 负荷。RPE 来源优先级:会话 rpe → 动作 rpe 均值(训记镜像)→ 个人默认 RPE → 启发式估计。
 // 时长缺失时按 组数×3 分钟 估。完全空的记录返回 0。
-export function sessionLoadOf(log: TrainingLogRow): {
+export function sessionLoadOf(
+  log: TrainingLogRow,
+  opts?: { defaultRpe?: number | null }
+): {
   load: number;
   rpe: number | null;
   estimated: boolean;
@@ -62,9 +65,13 @@ export function sessionLoadOf(log: TrainingLogRow): {
       ? exerciseRpes.reduce((a, b) => a + b, 0) / exerciseRpes.length
       : null);
 
-  // estimated 只标记"RPE 是估的"(与 UI/工具的提示文案一致);缺时长按组数估是另一回事,不影响 RPE 真实性。
+  // estimated 只标记"RPE 不是实填的";个人默认 RPE 用于平滑"填与不填混用"导致的跳变,仍保留 estimated 护栏。
   const estimated = sessionRpe === null;
-  const rpe = sessionRpe ?? estimateRpe(totalSets, duration);
+  const fallbackRpe =
+    opts?.defaultRpe != null && Number.isFinite(opts.defaultRpe) && opts.defaultRpe > 0
+      ? opts.defaultRpe
+      : estimateRpe(totalSets, duration);
+  const rpe = sessionRpe ?? fallbackRpe;
   return { load: Math.round((rpe * duration) / 6), rpe, estimated };
 }
 
@@ -73,14 +80,15 @@ export function buildDailyLoadSeries(
   logs: TrainingLogRow[],
   days: number,
   today: string = localToday(),
-  extras: ExtraActivity[] = []
+  extras: ExtraActivity[] = [],
+  opts?: { defaultRpe?: number | null }
 ): DailyLoadPoint[] {
   const byDate = new Map<
     string,
     { load: number; rpe: number | null; estimated: boolean; sessions: number; estimatedSessions: number }
   >();
   for (const log of logs) {
-    const { load, rpe, estimated } = sessionLoadOf(log);
+    const { load, rpe, estimated } = sessionLoadOf(log, opts);
     if (load <= 0) continue;
     const day = byDate.get(log.date);
     if (day) {
@@ -409,10 +417,18 @@ export interface TrainingStatus {
 // 早于它是"还没开始记录"而不是休息日,不进 EWMA。series 与 todayLoad 含今天,仅供展示。
 export function computeTrainingStatus(
   logs: TrainingLogRow[],
-  opts: { days?: number; today?: string; extraActivities?: ExtraActivity[]; historyStart?: string | null } = {}
+  opts: {
+    days?: number;
+    today?: string;
+    extraActivities?: ExtraActivity[];
+    historyStart?: string | null;
+    defaultRpe?: number | null;
+  } = {}
 ): TrainingStatus {
   const days = Math.max(opts.days ?? LOAD_SERIES_DAYS, 8); // <8 天时截至昨天不足一周,周负荷会算出 NaN
-  const full = buildDailyLoadSeries(logs, days, opts.today, opts.extraActivities ?? []);
+  const full = buildDailyLoadSeries(logs, days, opts.today, opts.extraActivities ?? [], {
+    defaultRpe: opts.defaultRpe,
+  });
   const settled = full.slice(0, -1); // 截至昨天:今天未练完,按 0 计入会把早上的 ACWR/TSB 系统性压低
   const hs = opts.historyStart ?? null;
   const ewmaInput = hs ? settled.filter((p) => p.date >= hs) : settled; // 首个记录日之前是"没数据",不是休息日

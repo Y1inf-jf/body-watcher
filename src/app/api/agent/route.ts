@@ -4,7 +4,8 @@ import {
   createSummaryStream,
   createMonthlyStream,
 } from "@/lib/agent";
-import { createChatSession, insertChatMessage, savePeriodReport } from "@/lib/db";
+import { createChatSession, insertChatMessage, savePeriodReport, saveWeeklyReport } from "@/lib/db";
+import { getWeekRangeForDate } from "@/lib/weekly-report";
 import { localToday, localDaysAgo } from "@/lib/recovery";
 import { runSync } from "@/lib/google/sync";
 import { NextRequest, NextResponse } from "next/server";
@@ -81,7 +82,16 @@ export async function POST(req: NextRequest) {
   let persistSessionId: number | null = null;
   try {
     if (mode === "summary") {
-      stream = await createSummaryStream(req.signal);
+      const summary = await createSummaryStream(req.signal);
+      stream = withStreamTap(summary, (text, cancelled) => {
+        if (cancelled || !text.trim() || text.includes("[生成失败")) return;
+        try {
+          const { weekStart, weekEnd } = getWeekRangeForDate(localToday());
+          saveWeeklyReport(weekStart, weekEnd, text.trim());
+        } catch (e) {
+          console.warn("[weekly-report] persist failed:", (e as Error).message);
+        }
+      });
     } else if (mode === "monthly") {
       // 阶段复盘:流式输出,正常结束(或取消)后把全文落库,报告 Tab 可回看。
       const monthly = await createMonthlyStream(req.signal);

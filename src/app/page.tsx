@@ -10,6 +10,7 @@ import ReadinessCard, { type AdviceView } from "@/components/ReadinessCard";
 import InsightBanner, { type InsightView } from "@/components/InsightBanner";
 import TrainingStatusCard from "@/components/TrainingStatusCard";
 import KeyMetrics from "@/components/KeyMetrics";
+import NextSessionCard from "@/components/NextSessionCard";
 import PlanCard from "@/components/PlanCard";
 import ExerciseProgress from "@/components/ExerciseProgress";
 import TrainingCalendar from "@/components/TrainingCalendar";
@@ -25,6 +26,8 @@ import type { RecoveryFeatures, RecoveryScore } from "@/lib/recovery";
 import type { Readiness } from "@/lib/readiness";
 import type { SleepNeedResult, TrainingStatus } from "@/lib/training-status";
 import type { LoadContext } from "@/lib/load-context";
+import type { NextSessionAdvice } from "@/lib/next-session";
+import type { SyncAlert } from "@/lib/sync-health";
 
 interface DashboardData {
   healthMetrics: Record<string, unknown>[];
@@ -37,6 +40,8 @@ interface DashboardData {
   loadContext?: LoadContext;
   today?: string;
   advice?: AdviceView;
+  nextSession?: NextSessionAdvice | null;
+  syncAlerts?: SyncAlert[];
   insights?: InsightView[];
   chartSeries?: {
     date: string;
@@ -112,6 +117,23 @@ export default function DashboardPage() {
   return (
     <div>
       <h1 className="sr-only">训练总览</h1>
+
+      {data.syncAlerts && data.syncAlerts.length > 0 && (
+        <div className="mb-6 space-y-2">
+          {data.syncAlerts.map((a) => (
+            <Notice key={a.id} tone={a.tone}>
+              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                <span>
+                  <strong className="font-medium">{a.title}</strong> · {a.detail}
+                </span>
+                <Link href="/google" className="shrink-0 text-xs underline underline-offset-4">
+                  查看同步状态
+                </Link>
+              </div>
+            </Notice>
+          ))}
+        </div>
+      )}
 
       {data.recovery && data.trainingStatus && (
         <section
@@ -197,8 +219,14 @@ export default function DashboardPage() {
         </div>
       )}
 
+      {data.nextSession && (
+        <div className="border-b border-line py-10">
+          <NextSessionCard data={data.nextSession} />
+        </div>
+      )}
+
       {!isEmpty && (
-        <Section index="05" title="明细" className="py-10">
+        <Section index="06" title="明细" className="py-10">
           <SegmentedTabs tabs={TABS} value={tab} onChange={setTab} idBase="dash" />
 
           <div key={tab} {...tabPanelProps("dash", tab)} className="animate-fade-up pt-6">

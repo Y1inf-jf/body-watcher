@@ -152,6 +152,16 @@ function parseProfile(raw: unknown): UserProfile | string {
     return "profile 文本字段超长或类型错误(不超过 200 字)";
   }
 
+  // 默认训练 RPE:null/空串=不设;否则 [4, 9.5] 有限数,四舍五入到 0.5。
+  let defaultRpe: number | null = null;
+  if (v.defaultRpe !== undefined && v.defaultRpe !== null && v.defaultRpe !== "") {
+    const r = Number(v.defaultRpe);
+    if (!Number.isFinite(r) || r < 4 || r > 9.5) {
+      return "默认训练 RPE 需在 4-9.5 之间,或留空";
+    }
+    defaultRpe = Math.round(r * 2) / 2;
+  }
+
   // 每周固定训练安排:7 项对应周一~周日,每项 ≤40 字;缺省=未跟固定计划。
   const weeklySplit = normalizeWeeklySplit(v.weeklySplit);
 
@@ -164,6 +174,7 @@ function parseProfile(raw: unknown): UserProfile | string {
     equipment,
     schedule,
     diet,
+    defaultRpe,
     weeklySplit,
   };
 }

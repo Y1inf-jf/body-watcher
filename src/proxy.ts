@@ -26,6 +26,6 @@ export async function proxy(req: NextRequest) {
 }
 
 export const config = {
-  // 静态资源与图标不走登录墙
-  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
+  // 静态资源、图标与 PWA manifest 不走登录墙
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|manifest.json|icon.svg).*)"],
 };

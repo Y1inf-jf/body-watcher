@@ -17,6 +17,7 @@ const EMPTY_PROFILE: UserProfile = {
   equipment: "",
   schedule: "",
   diet: "",
+  defaultRpe: null,
   weeklySplit: ["", "", "", "", "", "", ""],
 };
 
@@ -563,6 +564,34 @@ export default function SettingsPage() {
                       }
                     />
                     <span className="text-xs text-ink-3">分钟</span>
+                  </div>
+                </SettingRow>
+
+                <SettingRow
+                  label="默认训练 RPE"
+                  htmlFor="profile-default-rpe"
+                  desc="训记未填 RPE 时按此强度算负荷，减少填与不填混用导致的 ACWR 跳变；留空则按组数和时长估算"
+                >
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      id="profile-default-rpe"
+                      type="number"
+                      min={4}
+                      max={9.5}
+                      step={0.5}
+                      inputMode="decimal"
+                      placeholder="7.5"
+                      className={INPUT_CLS}
+                      value={profile.defaultRpe ?? ""}
+                      disabled={!loaded}
+                      onChange={(e) =>
+                        setProfile((p) => ({
+                          ...p,
+                          defaultRpe: e.target.value === "" ? null : Number(e.target.value),
+                        }))
+                      }
+                    />
+                    <span className="text-xs text-ink-3">/10</span>
                   </div>
                 </SettingRow>
 

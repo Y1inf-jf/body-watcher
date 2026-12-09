@@ -18,6 +18,7 @@ import {
   buildDailyLoadSeries,
   computeAcwr,
   computeHrLoadStatus,
+  sessionLoadOf,
   LOAD_SERIES_DAYS,
 } from "../src/lib/training-status";
 import { computeReadiness, bandFromScore } from "../src/lib/readiness";
@@ -45,6 +46,9 @@ import {
   selectDatesToFetch,
   type RawTrain,
 } from "../src/lib/xunji";
+import { buildNextSessionAdvice } from "../src/lib/next-session";
+import { evaluateSyncHealth } from "../src/lib/sync-health";
+import { getAutoWeeklyReportRange, getWeekRangeForDate } from "../src/lib/weekly-report";
 
 function sleepRow(
   date: string,
@@ -1220,5 +1224,145 @@ describe("训记同步解析与重拉窗口", () => {
     });
     // 12-05(已非空)与 12-07(已非空)跳过；12-06(空)、12-08(昨天)、12-09(今天)必拉
     assert.deepEqual(picked, ["2026-12-06", "2026-12-08", "2026-12-09"]);
+  });
+});
+
+describe("产品体验闭环与指标辅助", () => {
+  test("buildNextSessionAdvice: 分化轮换推荐与按今日状态给微调建议", () => {
+    const logs: TrainingLogRow[] = [
+      {
+        date: "2026-12-08",
+        duration: 40,
+        title: "推",
+        exercises: [
+          { exercise_name: "杠铃卧推", muscle_group: "胸", sets: 1, reps: 8, weight: 60, rpe: 8 },
+          { exercise_name: "杠铃卧推", muscle_group: "胸", sets: 1, reps: 8, weight: 60, rpe: 8 },
+        ],
+      },
+      {
+        date: "2026-12-02",
+        duration: 45,
+        title: "拉",
+        exercises: [
+          { exercise_name: "引体向上", muscle_group: "背", sets: 1, reps: 8, weight: 0, rpe: 7.5 },
+          { exercise_name: "杠铃划船", muscle_group: "背", sets: 1, reps: 10, weight: 50, rpe: 8 },
+        ],
+      },
+    ];
+    const muscleRecovery = [
+      { muscle_group: "胸", last_trained: "2026-12-08", days_since: 1, total_volume_7d: 960 },
+      { muscle_group: "背", last_trained: "2026-12-02", days_since: 7, total_volume_7d: 500 },
+    ];
+    const ctxBase = deriveDailyContext({
+      today: "2026-12-09",
+      googleRows: [],
+      healthMetrics: [],
+      logs,
+      sessions: [],
+      sleepTargets: { minMinutes: null, targetMinutes: null, idealMinutes: null },
+    });
+
+    const hard = buildNextSessionAdvice({
+      trainingLogs: logs,
+      muscleRecovery,
+      readiness: { ...ctxBase.readiness, level: "go_hard", headline: "状态在线，可以冲" },
+      recoveryScore: ctxBase.recoveryScore,
+      trainingStatus: ctxBase.trainingStatus,
+      loadContext: ctxBase.loadContext,
+      today: "2026-12-09",
+    });
+    assert.ok(hard);
+    assert.equal(hard.recommendedSplit, "拉");
+    assert.equal(hard.splits.length, 2);
+    assert.match(hard.splits[0].tips.join(" "), /维持或|多推|多拉|\+2\.5kg|\+2kg|常规/);
+    const pull = hard.splits.find((s) => s.split === "拉")!;
+    assert.match(pull.tips.join(" "), /\+2\.5kg/);
+    assert.match(pull.coachPrompt, /杠铃划船/);
+
+    const rest = buildNextSessionAdvice({
+      trainingLogs: logs,
+      muscleRecovery,
+      readiness: { ...ctxBase.readiness, level: "rest", headline: "今天休息" },
+      recoveryScore: ctxBase.recoveryScore,
+      trainingStatus: ctxBase.trainingStatus,
+      loadContext: ctxBase.loadContext,
+      today: "2026-12-09",
+    });
+    assert.ok(rest);
+    assert.match(rest.splits[0].tips[0], /休息|不建议/);
+  });
+
+  test("defaultRpe: 仅在未填 RPE 时生效且保持 estimated=true，实填 RPE 不被覆盖", () => {
+    const noRpeLog: TrainingLogRow = {
+      date: "2026-12-07",
+      duration: 40,
+      exercises: [{ exercise_name: "卧推", muscle_group: "胸", sets: 4, reps: 8, weight: 60, rpe: null }],
+    };
+    const r = sessionLoadOf(noRpeLog, { defaultRpe: 7.5 });
+    assert.equal(r.rpe, 7.5);
+    assert.equal(r.load, 50);
+    assert.equal(r.estimated, true);
+
+    const realRpeLog: TrainingLogRow = {
+      date: "2026-12-07",
+      duration: 40,
+      exercises: [{ exercise_name: "卧推", muscle_group: "胸", sets: 4, reps: 8, weight: 60, rpe: 9 }],
+    };
+    const real = sessionLoadOf(realRpeLog, { defaultRpe: 7.5 });
+    assert.equal(real.rpe, 9);
+    assert.equal(real.load, 60);
+    assert.equal(real.estimated, false);
+  });
+
+  test("evaluateSyncHealth: 正常无预警，异常超 24h / 未连接 / 训记滞后准确告警", () => {
+    const now = new Date("2026-12-09T09:00:00Z");
+    assert.deepEqual(
+      evaluateSyncHealth({
+        now,
+        googleConfigured: true,
+        googleConnected: true,
+        lastGoogleStatus: "success",
+        lastGoogleSuccessAt: "2026-12-09T08:00:00Z",
+        xunjiConfigured: true,
+        lastXunjiFetchedAt: "2026-12-09T08:00:00Z",
+      }),
+      []
+    );
+
+    const alerts = evaluateSyncHealth({
+      now,
+      googleConfigured: true,
+      googleConnected: true,
+      lastGoogleStatus: "error",
+      lastGoogleMessage: "fetch failed",
+      lastGoogleSuccessAt: "2026-12-07T08:00:00Z",
+      xunjiConfigured: true,
+      lastXunjiFetchedAt: "2026-12-07T08:00:00Z",
+    });
+    assert.equal(alerts.length, 2);
+    assert.equal(alerts[0].id, "google_sync_error");
+    assert.match(alerts[0].detail, /反向隧道/);
+    assert.equal(alerts[1].id, "xunji_stale");
+  });
+
+  test("getWeekRangeForDate 与 getAutoWeeklyReportRange 边界触发", () => {
+    assert.deepEqual(getWeekRangeForDate("2026-12-07"), {
+      weekStart: "2026-12-07",
+      weekEnd: "2026-12-13",
+    });
+    // 北京时间周日 20:30（UTC 12:30）→ 生成本周
+    assert.deepEqual(getAutoWeeklyReportRange(new Date("2026-12-13T12:30:00Z"), "Asia/Shanghai"), {
+      weekStart: "2026-12-07",
+      weekEnd: "2026-12-13",
+    });
+    // 北京时间周日 19:30（UTC 11:30）→ 不触发
+    assert.equal(getAutoWeeklyReportRange(new Date("2026-12-13T11:30:00Z"), "Asia/Shanghai"), null);
+    // 北京时间周一 09:00（UTC 01:00）→ 生成上一周
+    assert.deepEqual(getAutoWeeklyReportRange(new Date("2026-12-14T01:00:00Z"), "Asia/Shanghai"), {
+      weekStart: "2026-12-07",
+      weekEnd: "2026-12-13",
+    });
+    // 北京时间周三 → 不触发
+    assert.equal(getAutoWeeklyReportRange(new Date("2026-12-09T02:00:00Z"), "Asia/Shanghai"), null);
   });
 });
