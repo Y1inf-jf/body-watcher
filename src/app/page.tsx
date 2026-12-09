@@ -62,11 +62,46 @@ const TABS = [
 ] as const;
 type TabKey = (typeof TABS)[number]["key"];
 
+function copyTextSync(text: string): boolean {
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.position = "fixed";
+  ta.style.left = "-9999px";
+  ta.style.top = "0";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.focus();
+  ta.select();
+  ta.setSelectionRange(0, text.length);
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  }
+  document.body.removeChild(ta);
+  return ok;
+}
+
+async function copyText(text: string): Promise<boolean> {
+  if (typeof navigator !== "undefined" && navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // 回落 execCommand
+    }
+  }
+  return copyTextSync(text);
+}
+
 export default function DashboardPage() {
   const [data, setData] = useState<DashboardData | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [tab, setTab] = useState<TabKey>("trend");
   const [briefState, setBriefState] = useState<"idle" | "copying" | "copied" | "err">("idle");
+  const [briefText, setBriefText] = useState<string | null>(null);
 
   const copyAiBrief = async () => {
     if (briefState === "copying") return;
@@ -75,9 +110,16 @@ export default function DashboardPage() {
       const res = await fetch("/api/ai-brief");
       if (!res.ok) throw new Error("failed");
       const text = await res.text();
-      await navigator.clipboard.writeText(text);
-      setBriefState("copied");
-      setTimeout(() => setBriefState("idle"), 2500);
+      const ok = await copyText(text);
+      if (ok) {
+        setBriefText(null);
+        setBriefState("copied");
+        setTimeout(() => setBriefState("idle"), 2500);
+      } else {
+        // HTTP 下若异步 fetch 丢失用户手势，展开简报提供同步复制按钮兜底。
+        setBriefText(text);
+        setBriefState("idle");
+      }
     } catch {
       setBriefState("err");
       setTimeout(() => setBriefState("idle"), 2500);
@@ -323,26 +365,60 @@ export default function DashboardPage() {
         </Section>
       )}
 
-      <footer className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-10 text-xs text-ink-3">
-        <button
-          type="button"
-          onClick={copyAiBrief}
-          className="underline-offset-4 hover:text-ink hover:underline"
-        >
-          {briefState === "copying"
-            ? "生成简报中…"
-            : briefState === "copied"
-              ? "已复制 AI 简报，可直接粘贴给 Gemini"
-              : briefState === "err"
-                ? "复制失败，请重试"
-                : "复制 AI 简报"}
-        </button>
-        <a href="/api/export?format=json" className="underline-offset-4 hover:text-ink hover:underline">
-          导出 JSON（适合 AI 分析）
-        </a>
-        <a href="/api/export" className="underline-offset-4 hover:text-ink hover:underline">
-          导出合并 CSV
-        </a>
+      <footer className="pt-10 text-xs text-ink-3">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+          <button
+            type="button"
+            onClick={copyAiBrief}
+            className="underline-offset-4 hover:text-ink hover:underline"
+          >
+            {briefState === "copying"
+              ? "生成简报中…"
+              : briefState === "copied"
+                ? "已复制 AI 简报，可直接粘贴给 Gemini"
+                : briefState === "err"
+                  ? "生成失败，请重试"
+                  : "复制 AI 简报"}
+          </button>
+          <a href="/api/export?format=json" className="underline-offset-4 hover:text-ink hover:underline">
+            导出 JSON（适合 AI 分析）
+          </a>
+          <a href="/api/export" className="underline-offset-4 hover:text-ink hover:underline">
+            导出合并 CSV
+          </a>
+        </div>
+        {briefText && (
+          <div className="mt-4 rounded-md border border-line bg-surface p-3">
+            <div className="mb-2 flex items-center justify-between gap-3">
+              <span className="text-xs text-ink-2">当前浏览器限制自动写入剪贴板，请点下方按钮复制（或全选复制）</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (copyTextSync(briefText)) {
+                      setBriefText(null);
+                      setBriefState("copied");
+                      setTimeout(() => setBriefState("idle"), 2500);
+                    }
+                  }}
+                  className="btn btn-primary btn-sm"
+                >
+                  立即复制
+                </button>
+                <button type="button" onClick={() => setBriefText(null)} className="btn btn-ghost btn-sm">
+                  关闭
+                </button>
+              </div>
+            </div>
+            <textarea
+              readOnly
+              value={briefText}
+              onFocus={(e) => e.currentTarget.select()}
+              rows={8}
+              className="field w-full font-mono text-xs leading-relaxed text-ink-2"
+            />
+          </div>
+        )}
       </footer>
     </div>
   );
